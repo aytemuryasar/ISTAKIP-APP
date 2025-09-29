@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gelir/Gider Günlük İş Takip</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- PWA manifest -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#2196F3">
+
+<!-- iOS için özel ayarlar -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="İş Takip">
+<link rel="apple-touch-icon" href="icon-192.png">
+
+<style>
+body { font-family: Arial, sans-serif; background-color: #f9f9f9; padding: 20px; }
+h1 { text-align: center; }
+.totals { position: fixed; top: 10px; left: 10px; background: #fff; padding: 10px; border-radius: 5px; box-shadow: 0 0 5px rgba(0,0,0,0.2); z-index: 100; }
+input, select, button { padding: 8px; margin: 5px; }
+ul { list-style: none; padding: 0; }
+li { background-color: white; margin: 5px 0; padding: 10px; display: flex; justify-content: space-between; align-items: center; border-radius: 5px; border-left: 5px solid #2196F3; }
+li.completed { text-decoration: line-through; color: gray; border-left-color: gray; }
+.task-info { flex-grow: 1; margin-left: 10px; }
+.stats { text-align: center; margin-top: 10px; }
+button { margin-left: 5px; cursor: pointer; }
+.filter-section, .sort-section { text-align: center; margin-bottom: 10px; }
+input[type="number"] { width: 100px; }
+.show-completed { text-align: center; margin: 10px; }
+
+/* Yan yana gelir/gider sütunları */
+.task-container {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 80px;
+}
+.task-column {
+  flex: 1;
+  background: #fff;
+  padding: 10px;
+  border-radius: 5px;
+  box-shadow: 0 0 5px rgba(0,0,0,0.2);
+}
+.task-column h2 {
+  text-align: center;
+  margin-bottom: 10px;
+}
+
+/* Sağ üst köşede pasta grafik */
+#chartContainer {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  width: 250px;
+  height: 250px;
+  background: #fff;
+  padding: 10px;
+  border-radius: 5px;
+  box-shadow: 0 0 5px rgba(0,0,0,0.2);
+  z-index: 100;
+}
+#chartContainer canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+</style>
+</head>
+<body>
+
+<div class="totals">
+  <div>Toplam Gelir: <span id="totalIncome">0₺</span></div>
+  <div>Toplam Gider: <span id="totalExpense">0₺</span></div>
+  <div>Bakiye: <span id="balance">0₺</span></div>
+</div>
+
+<div id="chartContainer">
+  <canvas id="incomeExpenseChart"></canvas>
+</div>
+
+<h1>Gelir/Gider Günlük İş Takip</h1>
+
+<div>
+  <input type="text" id="taskInput" placeholder="Yeni iş...">
+  <input type="number" id="priceInput" placeholder="Ücret" min="0">
+  <select id="transactionType">
+    <option value="Gelir">Gelir</option>
+    <option value="Gider">Gider</option>
+  </select>
+  <select id="priority">
+    <option value="Normal">Normal</option>
+    <option value="Öncelikli">Öncelikli</option>
+  </select>
+  <select id="category">
+    <option value="Genel">Genel</option>
+    <option value="İş">İş</option>
+    <option value="Kişisel">Kişisel</option>
+  </select>
+  <button id="addTaskBtn">Ekle</button>
+</div>
+
+<div class="filter-section">
+  <label for="filterCategory">Kategori Filtre: </label>
+  <select id="filterCategory">
+    <option value="Tümü">Tümü</option>
+    <option value="Genel">Genel</option>
+    <option value="İş">İş</option>
+    <option value="Kişisel">Kişisel</option>
+  </select>
+
+  <label for="filterPriority">Öncelik Filtre: </label>
+  <select id="filterPriority">
+    <option value="Tümü">Tümü</option>
+    <option value="Normal">Normal</option>
+    <option value="Öncelikli">Öncelikli</option>
+  </select>
+
+  <label for="filterMonth">Ay Filtre: </label>
+  <input type="month" id="filterMonth">
+</div>
+
+<div class="sort-section">
+  <button id="sortDateAsc">Tarih ↑</button>
+  <button id="sortDateDesc">Tarih ↓</button>
+  <button id="sortIncomplete">Tamamlanmayan Üstte</button>
+  <button id="sortComplete">Tamamlanan Üstte</button>
+</div>
+
+<div class="show-completed">
+  <label><input type="checkbox" id="toggleCompleted" checked> Tamamlananları Göster</label>
+</div>
+
+<div class="task-container">
+  <div class="task-column">
+    <h2>Gelirler</h2>
+    <ul id="incomeList"></ul>
+  </div>
+  <div class="task-column">
+    <h2>Giderler</h2>
+    <ul id="expenseList"></ul>
+  </div>
+</div>
+
+<div class="stats">
+  <span id="totalTasks">Toplam İş: 0</span> |
+  <span id="completedTasks">Tamamlanan: 0</span> |
+  <span id="pendingTasks">Tamamlanmayan: 0</span>
+</div>
+
+<script>
+const taskInput=document.getElementById('taskInput');
+const priceInput=document.getElementById('priceInput');
+const transactionType=document.getElementById('transactionType');
+const prioritySelect=document.getElementById('priority');
+const categorySelect=document.getElementById('category');
+const addTaskBtn=document.getElementById('addTaskBtn');
+const totalTasks=document.getElementById('totalTasks');
+const completedTasks=document.getElementById('completedTasks');
+const pendingTasks=document.getElementById('pendingTasks');
+const totalIncome=document.getElementById('totalIncome');
+const totalExpense=document.getElementById('totalExpense');
+const balance=document.getElementById('balance');
+
+const filterCategory=document.getElementById('filterCategory');
+const filterPriority=document.getElementById('filterPriority');
+const filterMonth=document.getElementById('filterMonth');
+const toggleCompleted=document.getElementById('toggleCompleted');
+
+const sortDateAsc=document.getElementById('sortDateAsc');
+const sortDateDesc=document.getElementById('sortDateDesc');
+const sortIncomplete=document.getElementById('sortIncomplete');
+const sortComplete=document.getElementById('sortComplete');
+
+let tasks=JSON.parse(localStorage.getItem('tasks'))||[];
+let chart;
+
+function saveTasks(){localStorage.setItem('tasks',JSON.stringify(tasks));}
+
+function updateStats(filteredTasks=tasks){
+  totalTasks.textContent=`Toplam İş: ${filteredTasks.length}`;
+  const completedCount=filteredTasks.filter(t=>t.completed).length;
+  completedTasks.textContent=`Tamamlanan: ${completedCount}`;
+  pendingTasks.textContent=`Tamamlanmayan: ${filteredTasks.length-completedCount}`;
+
+  const income=filteredTasks.filter(t=>t.type==='Gelir'&&t.completed).reduce((sum,t)=>sum+Number(t.price),0);
+  const expense=filteredTasks.filter(t=>t.type==='Gider'&&t.completed).reduce((sum,t)=>sum+Number(t.price),0);
+
+  totalIncome.textContent=`${income}₺`;
+  totalExpense.textContent=`${expense}₺`;
+  balance.textContent=`${income-expense}₺`;
+
+  renderChart(income,expense);
+}
+
+function renderChart(income,expense){
+  const ctx=document.getElementById('incomeExpenseChart').getContext('2d');
+  if(chart) chart.destroy();
+  chart=new Chart(ctx,{
+    type:'pie',
+    data:{
+      labels:['Gelir','Gider'],
+      datasets:[{
+        data:[income,expense],
+        backgroundColor:['#4CAF50','#F44336']
+      }]
+    },
+    options:{
+      responsive:true,
+      plugins:{
+        legend:{position:'bottom'},
+        title:{display:true,text:'Gelir & Gider Dağılımı'}
+      },
+      onClick:(e,elements)=>{
+        if(elements.length>0){
+          const index=elements[0].index;
+          const label=chart.data.labels[index];
+          if(label==="Gelir"){
+            transactionType.value="Gelir";
+          } else {
+            transactionType.value="Gider";
+          }
+          renderTasks();
+        }
+      }
+    }
+  });
+}
+
+function renderTasks(){
+  let filteredTasks=tasks.filter(task=>{
+    const categoryMatch=filterCategory.value==='Tümü'||task.category===filterCategory.value;
+    const priorityMatch=filterPriority.value==='Tümü'||task.priority===filterPriority.value;
+    let monthMatch=true;
+    if(filterMonth.value){
+      const taskMonth=task.date.slice(0,7);
+      monthMatch=(taskMonth===filterMonth.value);
+    }
+    return categoryMatch&&priorityMatch&&monthMatch;
+  });
+
+  document.getElementById('incomeList').innerHTML='';
+  document.getElementById('expenseList').innerHTML='';
+
+  filteredTasks.forEach(task=>{
+    if(!toggleCompleted.checked&&task.completed) return;
+
+    const li=document.createElement('li');
+    if(task.completed) li.classList.add('completed');
+
+    const infoDiv=document.createElement('div');
+    infoDiv.className='task-info';
+    infoDiv.innerHTML=`<strong>[${task.category}] [${task.priority}]</strong> ${task.text} <br><small>${task.date}</small> | Ücret: ${task.price}₺`;
+
+    const completeBtn=document.createElement('button');
+    completeBtn.textContent="✔";
+    completeBtn.onclick=()=>{
+      const idx=tasks.indexOf(task);
+      tasks[idx].completed=!tasks[idx].completed;
+      saveTasks(); renderTasks();
+    }
+
+    const editBtn=document.createElement('button');
+    editBtn.textContent="✎";
+    editBtn.onclick=()=>{
+      const newText=prompt("Yeni iş açıklaması:",task.text);
+      if(newText!==null) task.text=newText;
+      const newPrice=prompt("Yeni ücret:",task.price);
+      if(newPrice!==null) task.price=Number(newPrice)||0;
+      saveTasks(); renderTasks();
+    }
+
+    li.appendChild(infoDiv);
+    li.appendChild(completeBtn);
+    li.appendChild(editBtn);
+
+    if(task.type==="Gelir") document.getElementById('incomeList').appendChild(li);
+    else document.getElementById('expenseList').appendChild(li);
+  });
+
+  updateStats(filteredTasks);
+}
+
+function addTask(){
+  const text=taskInput.value.trim();
+  const price=Number(priceInput.value)||0;
+  const type=transactionType.value;
+  if(!text) return;
+  const newTask={text,price,type,priority:prioritySelect.value,category:categorySelect.value,date:new Date().toISOString(),completed:false};
+  tasks.push(newTask); saveTasks();
+  taskInput.value=''; priceInput.value='';
+  renderTasks();
+}
+
+addTaskBtn.addEventListener('click',addTask);
+taskInput.addEventListener('keypress',e=>{if(e.key==='Enter') addTask();});
+filterCategory.addEventListener('change',renderTasks);
+filterPriority.addEventListener('change',renderTasks);
+filterMonth.addEventListener('change',renderTasks);
+toggleCompleted.addEventListener('change',renderTasks);
+sortDateAsc.addEventListener('click',()=>{tasks.sort((a,b)=>new Date(a.date)-new Date(b.date));saveTasks();renderTasks();});
+sortDateDesc.addEventListener('click',()=>{tasks.sort((a,b)=>new Date(b.date)-new Date(a.date));saveTasks();renderTasks();});
+sortIncomplete.addEventListener('click',()=>{tasks.sort((a,b)=>a.completed-b.completed);saveTasks();renderTasks();});
+sortComplete.addEventListener('click',()=>{tasks.sort((a,b)=>b.completed-a.completed);saveTasks();renderTasks();});
+
+renderTasks();
+
+// Service worker kaydı
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("service-worker.js")
+  .then(()=>console.log("Service Worker kayıt edildi"))
+  .catch(err=>console.log("SW hatası:",err));
+}
+</script>
+</body>
+</html>
